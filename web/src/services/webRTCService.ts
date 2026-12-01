@@ -20,6 +20,8 @@ export class WebRTCService {
   private localStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
   private guestId: string = `guest_${Math.random().toString(36).substring(2, 9)}`;
+  private callType: 'audio' | 'video' = 'video';
+  private customIceServers: RTCIceServer[] | null = null;
 
   public onRemoteStream?: (stream: MediaStream) => void;
   public onConnectionStateChange?: (state: RTCPeerConnectionState) => void;
@@ -27,6 +29,12 @@ export class WebRTCService {
   public onCallEnded?: () => void;
 
   constructor(private wsUrl?: string) {}
+
+  public setIceServers(servers: RTCIceServer[]) {
+    if (Array.isArray(servers) && servers.length > 0) {
+      this.customIceServers = servers;
+    }
+  }
 
   public async connectSocket(): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -58,6 +66,7 @@ export class WebRTCService {
   }
 
   public async startLocalStream(callType: 'audio' | 'video'): Promise<MediaStream> {
+    this.callType = callType;
     const constraints: MediaStreamConstraints = {
       audio: {
         echoCancellation: true,
@@ -65,9 +74,9 @@ export class WebRTCService {
         autoGainControl: true,
       },
       video: callType === 'video' ? {
-        width: { ideal: 1920, max: 3840 },
-        height: { ideal: 1080, max: 2160 },
-        frameRate: { ideal: 30, min: 24 },
+        width: { ideal: 640, max: 1280 },
+        height: { ideal: 480, max: 720 },
+        frameRate: { ideal: 24, max: 24 },
         facingMode: 'user'
       } : false
     };
@@ -75,18 +84,10 @@ export class WebRTCService {
     try {
       this.localStream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (_) {
-      try {
-        const fallback720p = {
-          audio: true,
-          video: callType === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false
-        };
-        this.localStream = await navigator.mediaDevices.getUserMedia(fallback720p);
-      } catch (e2) {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: callType === 'video' ? true : false
-        });
-      }
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: callType === 'video' ? { facingMode: 'user' } : false
+      });
     }
     return this.localStream;
   }
@@ -98,6 +99,7 @@ export class WebRTCService {
       type: 'call_join',
       callId,
       senderId: this.guestId,
+      callType: this.callType,
       nickname
     });
   }
@@ -107,32 +109,19 @@ export class WebRTCService {
 
     if (!this.localStream) {
       try {
-        await this.startLocalStream('video');
+        await this.startLocalStream(this.callType);
       } catch (_) {}
     }
 
     const configuration: RTCConfiguration = {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
-        { urls: 'stun:stun3.l.google.com:19302' },
-        {
-          urls: 'turn:openrelay.metered.ca:80',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        }
-      ]
+      iceServers: this.customIceServers && this.customIceServers.length > 0
+        ? this.customIceServers
+        : [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun2.l.google.com:19302' },
+            { urls: 'stun:stun3.l.google.com:19302' },
+          ]
     };
 
     this.peerConnection = new RTCPeerConnection(configuration);
@@ -146,8 +135,8 @@ export class WebRTCService {
             if (!params.encodings || params.encodings.length === 0) {
               params.encodings = [{}];
             }
-            params.encodings[0].maxBitrate = 2500000; // 2.5 Mbps Full HD 1080p
-            params.encodings[0].maxFramerate = 30;
+            params.encodings[0].maxBitrate = 800000; // 800 kbps smooth HD without lag
+            params.encodings[0].maxFramerate = 24;
             sender.setParameters(params).catch(() => {});
           } catch (_) {}
         }
@@ -308,10 +297,38 @@ export class WebRTCService {
     }
   }
 
-  public toggleVideo(enabled: boolean) {
+  public async toggleVideo(enabled: boolean) {
     if (this.localStream) {
-      this.localStream.getVideoTracks().forEach(t => t.enabled = enabled);
+      const videoTracks = this.localStream.getVideoTracks();
+      if (enabled && (videoTracks.length === 0 || videoTracks.every(t => t.readyState === 'ended'))) {
+        try {
+          const camStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640, max: 1280 }, height: { ideal: 480, max: 720 }, facingMode: 'user' },
+          });
+          const newTrack = camStream.getVideoTracks()[0];
+          if (newTrack) {
+            videoTracks.forEach(t => {
+              this.localStream?.removeTrack(t);
+              t.stop();
+            });
+            this.localStream.addTrack(newTrack);
+            const sender = this.peerConnection?.getSenders().find(s => s.track?.kind === 'video');
+            if (sender) {
+              await sender.replaceTrack(newTrack);
+            }
+          }
+        } catch (_) {}
+      } else {
+        videoTracks.forEach(t => { t.enabled = enabled; });
+      }
     }
+    this.sendSignal({
+      type: 'media_toggle',
+      callId: this.callId,
+      senderId: this.guestId,
+      targetId: this.remoteParticipantId ?? undefined,
+      camEnabled: enabled,
+    });
   }
 
   public sendSecurityAlert(event: string = 'screen_capture_detected') {
@@ -324,6 +341,15 @@ export class WebRTCService {
   }
 
   public leaveCall() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.sendSignal({
+        type: 'call_hangup',
+        callId: this.callId,
+        senderId: this.guestId,
+        targetId: this.remoteParticipantId ?? undefined,
+      });
+      this.ws.close();
+    }
     if (this.localStream) {
       this.localStream.getTracks().forEach(t => t.stop());
       this.localStream = null;
@@ -331,10 +357,6 @@ export class WebRTCService {
     if (this.peerConnection) {
       this.peerConnection.close();
       this.peerConnection = null;
-    }
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.sendSignal({ type: 'call_hangup', senderId: this.guestId });
-      this.ws.close();
     }
   }
 

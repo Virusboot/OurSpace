@@ -40,8 +40,9 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
   useEffect(() => {
     if (localVideoRef.current && localStream) {
       localVideoRef.current.srcObject = localStream;
+      localVideoRef.current.play().catch(() => {});
     }
-  }, [localStream]);
+  }, [localStream, camEnabled]);
 
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
@@ -212,17 +213,16 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({
 
             {/* Local Stream Thumbnail */}
             <div className="absolute bottom-4 right-4 w-32 h-44 rounded-xl overflow-hidden border border-white/20 shadow-2xl bg-black">
-              {camEnabled ? (
-                <video
-                  ref={localVideoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  className={`w-full h-full object-cover transform -scale-x-100 transition-all duration-300 ${
-                    privacyShieldActive ? 'blur-3xl brightness-0' : ''
-                  }`}
-                />
-              ) : (
+              <video
+                ref={localVideoRef}
+                autoPlay
+                muted
+                playsInline
+                className={`w-full h-full object-cover transform -scale-x-100 transition-all duration-300 ${
+                  !camEnabled ? 'hidden' : (privacyShieldActive ? 'blur-3xl brightness-0' : '')
+                }`}
+              />
+              {!camEnabled && (
                 <div className="w-full h-full flex items-center justify-center bg-neutral-800">
                   <VideoOff className="w-6 h-6 text-gray-500" />
                 </div>

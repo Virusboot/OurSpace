@@ -1909,7 +1909,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                                     ],
                                                   ),
                                                   title: Text(
-                                                    item['username']?.toString() ?? '',
+                                                    (item['name']?.toString().isNotEmpty == true
+                                                            ? item['name'].toString()
+                                                            : (item['username']?.toString() ?? ''))
+                                                        .replaceFirst(RegExp(r'^@+'), ''),
                                                     style: TextStyle(
                                                       color: itemTxt,
                                                       fontWeight: hasUnread ? FontWeight.w900 : FontWeight.bold,
@@ -2241,7 +2244,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('@$displayName', style: TextStyle(color: txtColor, fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text(displayName, style: TextStyle(color: txtColor, fontWeight: FontWeight.bold, fontSize: 14)),
                           Text('Active now', style: TextStyle(color: const Color(0xFF10B981), fontSize: 11)),
                         ],
                       ),
@@ -2305,7 +2308,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('@$displayName', style: TextStyle(color: txtColor, fontWeight: FontWeight.bold, fontSize: 14)),
+                          Text(displayName, style: TextStyle(color: txtColor, fontWeight: FontWeight.bold, fontSize: 14)),
                           Text(item['lastMessage'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: subTxtColor, fontSize: 11)),
                         ],
                       ),

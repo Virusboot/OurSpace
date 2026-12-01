@@ -161,6 +161,9 @@ export const App: React.FC = () => {
 
     try {
       setNickname(guestNickname);
+      if (Array.isArray(details.iceServers) && details.iceServers.length > 0) {
+        rtcService.setIceServers(details.iceServers);
+      }
       await rtcService.connectSocket();
       const stream = await rtcService.startLocalStream(details.callType || 'video');
       setLocalStream(stream);

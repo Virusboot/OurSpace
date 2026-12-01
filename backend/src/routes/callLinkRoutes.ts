@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import crypto from 'crypto';
+import { config } from '../config';
 import { authenticateToken, AuthRequest } from '../middleware/authMiddleware';
 import { createCallLink, verifyAndGetCallLink, revokeCallLink } from '../services/callLinkService';
 import { authRateLimiter } from '../middleware/rateLimiter';
@@ -59,6 +61,23 @@ router.post('/resolve/:token', authRateLimiter, async (req, res) => {
       1,
       Math.round((new Date(link.expiresAt).getTime() - new Date(link.createdAt).getTime()) / 60000)
     );
+
+    // Provide ICE/TURN credentials so web guests can connect over mobile carrier NATs
+    const expiry = Math.floor(Date.now() / 1000) + 3600;
+    const turnUser = `${expiry}:guest_${link.callId.slice(0, 8)}`;
+    const turnCred = crypto.createHmac('sha1', config.turnServer.secret).update(turnUser).digest('base64');
+    const iceServers: Array<Record<string, any>> = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+    ];
+    if (config.turnServer.urls && config.turnServer.urls.startsWith('turn:')) {
+      iceServers.push({ urls: config.turnServer.urls, username: turnUser, credential: turnCred });
+      const tcpUrl = config.turnServer.urls.includes('?transport=')
+        ? config.turnServer.urls
+        : `${config.turnServer.urls}?transport=tcp`;
+      iceServers.push({ urls: tcpUrl, username: turnUser, credential: turnCred });
+    }
+
     return res.json({
       valid: true,
       linkId: link.id,
@@ -67,7 +86,8 @@ router.post('/resolve/:token', authRateLimiter, async (req, res) => {
       callType: link.callType,
       expiresAt: link.expiresAt,
       durationMinutes,
-      oneTime: link.oneTime
+      oneTime: link.oneTime,
+      iceServers,
     });
   } catch (err: any) {
     return res.status(500).json({ error: isProductionEnv() ? 'Failed to resolve call link' : err.message });
